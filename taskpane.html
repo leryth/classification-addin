@@ -23,7 +23,7 @@
 </head>
 <body>
   <h1>Classify this email</h1>
-  <p>Your choice is added as a footer when you send.</p>
+  <p>Your choice is inserted at the end of this email. Choosing another level replaces it.</p>
   <button data-key="public">Public</button>
   <button data-key="internal">Internal</button>
   <button data-key="restricted">Restricted (Confidential)<small>Adds a "do not forward outside the institution" note</small></button>
@@ -31,26 +31,79 @@
   <div id="status"></div>
 
   <script>
-    const names = { public: "Public", internal: "Internal", restricted: "Restricted (Confidential)", highly: "Highly Restricted" };
+    const LEVELS = {
+      public: { name: "Public", line: "Classification: Public" },
+      internal: { name: "Internal", line: "Classification: Internal" },
+      restricted: {
+        name: "Restricted (Confidential)",
+        line: "Classification: Restricted (Confidential)",
+        hint: "Do not forward outside the institution without the owner's approval.",
+      },
+      highly: {
+        name: "Highly Restricted",
+        line: "Classification: Highly Restricted",
+        hint: "For named recipients only. Do not forward or share.",
+      },
+    };
+
+    const MARK = "email-classification-footer";
+    const FOOTER_RE = new RegExp("<div[^>]*" + MARK + "[^>]*>[\\s\\S]*?<\\/div>", "i");
+
+    function footerHtml(key) {
+      const l = LEVELS[key];
+      const text = l.hint ? "<b>" + l.line + "</b> | " + l.hint : "<b>" + l.line + "</b>";
+      return (
+        '<div id="' + MARK + '" data-level="' + key + '" ' +
+        'style="margin-top:12px;border-top:1px solid #999;padding-top:4px;' +
+        'font-family:Calibri,Arial,sans-serif;font-size:10pt;color:#444;">' + text + "</div>"
+      );
+    }
+
+    // Replaces our footer if one is already there, otherwise adds it at the very end of the body.
+    function applyFooter(html, key) {
+      const footer = footerHtml(key);
+      if (FOOTER_RE.test(html)) return html.replace(FOOTER_RE, () => footer);
+      const i = html.toLowerCase().lastIndexOf("</body>");
+      return i === -1 ? html + footer : html.slice(0, i) + footer + html.slice(i);
+    }
+
+    function detectLevel(html) {
+      const m = html.match(FOOTER_RE);
+      if (!m) return null;
+      const d = m[0].match(/data-level=["']?(\w+)/i);
+      if (d && LEVELS[d[1]]) return d[1];
+      return Object.keys(LEVELS).find((k) => m[0].indexOf(LEVELS[k].line) !== -1) || null;
+    }
+
     const statusEl = document.getElementById("status");
 
     function mark(key) {
       document.querySelectorAll("button").forEach((b) => b.classList.toggle("selected", b.dataset.key === key));
-      statusEl.textContent = key ? "Selected: " + names[key] + ". You can now send." : "";
+      statusEl.textContent = key ? "Added at the end of this email: " + LEVELS[key].name + "." : "";
+    }
+
+    function fail(what, r) {
+      statusEl.textContent = "Could not " + what + ": " + (r.error && r.error.message);
     }
 
     Office.onReady(() => {
-      const item = Office.context.mailbox.item;
-      item.sessionData.getAsync("classification", (r) => {
-        if (r.status === Office.AsyncResultStatus.Succeeded && names[r.value]) mark(r.value);
+      const body = Office.context.mailbox.item.body;
+
+      body.getAsync(Office.CoercionType.Html, (r) => {
+        if (r.status === Office.AsyncResultStatus.Succeeded) mark(detectLevel(r.value));
       });
+
       document.querySelectorAll("button").forEach((b) =>
-        b.addEventListener("click", () =>
-          item.sessionData.setAsync("classification", b.dataset.key, (r) => {
-            if (r.status === Office.AsyncResultStatus.Succeeded) mark(b.dataset.key);
-            else statusEl.textContent = "Could not save the choice: " + (r.error && r.error.message);
-          })
-        )
+        b.addEventListener("click", () => {
+          const key = b.dataset.key;
+          body.getAsync(Office.CoercionType.Html, (r) => {
+            if (r.status !== Office.AsyncResultStatus.Succeeded) return fail("read the email", r);
+            body.setAsync(applyFooter(r.value, key), { coercionType: Office.CoercionType.Html }, (s) => {
+              if (s.status === Office.AsyncResultStatus.Succeeded) mark(key);
+              else fail("insert the classification", s);
+            });
+          });
+        })
       );
     });
   </script>
