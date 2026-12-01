@@ -27,34 +27,61 @@ function footerHtml(level) {
 }
 
 function onMessageSendHandler(event) {
-  const item = Office.context.mailbox.item;
+  // Watchdog: Outlook shows a "taking longer than expected" dialog after about 5 s,
+  // so we stop at 4 s and say which step was in progress.
+  let step = "starting";
+  let done = false;
+  const finish = (options) => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    event.completed(options);
+  };
+  const timer = setTimeout(() => {
+    finish({
+      allowEvent: false,
+      errorMessage: "Email Classifier timed out while: " + step + ". Please try sending again.",
+    });
+  }, 4000);
 
-  item.sessionData.getAsync("classification", (res) => {
-    const key = res.status === Office.AsyncResultStatus.Succeeded ? res.value : null;
-    const level = key ? LEVELS[key] : null;
+  try {
+    const item = Office.context.mailbox.item;
+    step = "reading the classification";
 
-    if (!level) {
-      event.completed({
-        allowEvent: false,
-        errorMessage:
-          "Please choose a classification (Public, Internal, Restricted or Highly Restricted) before sending.",
-        cancelLabel: "Classify",
-        commandId: "classifyButton",
-      });
-      return;
-    }
+    item.sessionData.getAsync("classification", (res) => {
+      try {
+        const key = res.status === Office.AsyncResultStatus.Succeeded ? res.value : null;
+        const level = key ? LEVELS[key] : null;
 
-    item.body.appendOnSendAsync(footerHtml(level), { coercionType: Office.CoercionType.Html }, (r) => {
-      if (r.status === Office.AsyncResultStatus.Succeeded) {
-        event.completed({ allowEvent: true });
-      } else {
-        event.completed({
-          allowEvent: false,
-          errorMessage: "Could not add the classification line: " + (r.error && r.error.message),
+        if (!level) {
+          finish({
+            allowEvent: false,
+            errorMessage:
+              "Please choose a classification (Public, Internal, Restricted or Highly Restricted) before sending.",
+            cancelLabel: "Classify",
+            commandId: "classifyButton",
+          });
+          return;
+        }
+
+        step = "adding the classification footer";
+        item.body.appendOnSendAsync(footerHtml(level), { coercionType: Office.CoercionType.Html }, (r) => {
+          if (r.status === Office.AsyncResultStatus.Succeeded) {
+            finish({ allowEvent: true });
+          } else {
+            finish({
+              allowEvent: false,
+              errorMessage: "Could not add the classification line: " + (r.error && r.error.message),
+            });
+          }
         });
+      } catch (e) {
+        finish({ allowEvent: false, errorMessage: "Email Classifier error while " + step + ": " + e.message });
       }
     });
-  });
+  } catch (e) {
+    finish({ allowEvent: false, errorMessage: "Email Classifier error while " + step + ": " + e.message });
+  }
 }
 
 Office.actions.associate("onMessageSendHandler", onMessageSendHandler);
