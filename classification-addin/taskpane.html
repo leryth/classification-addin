@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Classify email</title>
+  <script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>
+  <style>
+    body { font-family: -apple-system, "Segoe UI", Calibri, sans-serif; margin: 0; padding: 16px; color: #222; background: #fff; }
+    @media (prefers-color-scheme: dark) { body { color: #eee; background: #1f1f1f; } button { color: #eee; border-color: #666; } }
+    h1 { font-size: 15px; margin: 0 0 4px; }
+    p  { font-size: 12px; margin: 0 0 14px; opacity: .75; }
+    button { display: block; width: 100%; text-align: left; margin: 0 0 8px; padding: 10px 12px; font-size: 14px;
+             background: transparent; border: 1px solid #bbb; border-left-width: 6px; border-radius: 6px; cursor: pointer; }
+    button small { display: block; font-size: 11px; opacity: .7; margin-top: 2px; }
+    button[data-key="public"]     { border-left-color: #2e7d32; }
+    button[data-key="internal"]   { border-left-color: #1565c0; }
+    button[data-key="restricted"] { border-left-color: #ef6c00; }
+    button[data-key="highly"]     { border-left-color: #c62828; }
+    button.selected { background: rgba(21, 101, 192, .15); border-color: #1565c0; font-weight: 600; }
+    #status { font-size: 12px; margin-top: 12px; min-height: 16px; }
+  </style>
+</head>
+<body>
+  <h1>Classify this email</h1>
+  <p>Your choice is added as a footer when you send.</p>
+  <button data-key="public">Public</button>
+  <button data-key="internal">Internal</button>
+  <button data-key="restricted">Restricted (Confidential)<small>Adds a "do not forward outside the institution" note</small></button>
+  <button data-key="highly">Highly Restricted<small>Adds a "named recipients only" note</small></button>
+  <div id="status"></div>
+
+  <script>
+    const names = { public: "Public", internal: "Internal", restricted: "Restricted (Confidential)", highly: "Highly Restricted" };
+    const statusEl = document.getElementById("status");
+
+    function mark(key) {
+      document.querySelectorAll("button").forEach((b) => b.classList.toggle("selected", b.dataset.key === key));
+      statusEl.textContent = key ? "Selected: " + names[key] + ". You can now send." : "";
+    }
+
+    Office.onReady(() => {
+      const item = Office.context.mailbox.item;
+      item.sessionData.getAsync("classification", (r) => {
+        if (r.status === Office.AsyncResultStatus.Succeeded && names[r.value]) mark(r.value);
+      });
+      document.querySelectorAll("button").forEach((b) =>
+        b.addEventListener("click", () =>
+          item.sessionData.setAsync("classification", b.dataset.key, (r) => {
+            if (r.status === Office.AsyncResultStatus.Succeeded) mark(b.dataset.key);
+            else statusEl.textContent = "Could not save the choice: " + (r.error && r.error.message);
+          })
+        )
+      );
+    });
+  </script>
+</body>
+</html>
